@@ -17,8 +17,13 @@ Open the main window and you get one pane per monitor, listing the windows curre
 ## How to use it
 - **Move a window**: drag its icon onto another monitor's pane and release. The window keeps its relative position and size; a maximized window stays maximized after moving, and a minimized one stays minimized.
 - **Switch to a window**: click its icon.
+- **Title bar and window buttons**: the main window has no system title bar; the toolbar doubles as one.
+  - The application icon is at the far left; empty space on the toolbar drags the window, and double-clicking it toggles maximize and restore.
+  - At the far right are the minimize, maximize (restore) and close buttons, which change color on hover (the close button turns red). "Close" only goes back to the tray; it does not quit the program.
+  - Hovering the maximize button brings up the Windows 11 snap layouts menu.
+  - You can resize the window by dragging any edge or corner.
 - **Toolbar**:
-  - On the left is "Refresh".
+  - On the left are the application icon and "Refresh".
   - On the right, in order, are "Hotkey settings" (the keyboard icon), language and theme:
     - Hotkey settings: click to expand or collapse the settings panel (see below).
     - Language: follow system (globe) -> Traditional Chinese (中) -> English (En).

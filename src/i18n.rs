@@ -143,6 +143,20 @@ impl Tr {
         self.pick("（點一下切換）", " (click to switch)")
     }
 
+    // 視窗按鈕（自繪標題列）
+    pub fn win_minimize(self) -> &'static str {
+        self.pick("最小化", "Minimize")
+    }
+    pub fn win_maximize(self) -> &'static str {
+        self.pick("最大化", "Maximize")
+    }
+    pub fn win_restore(self) -> &'static str {
+        self.pick("還原", "Restore")
+    }
+    pub fn win_close(self) -> &'static str {
+        self.pick("關閉", "Close")
+    }
+
     // 快捷鍵
     pub fn hotkey_tip(self) -> &'static str {
         self.pick("快捷鍵設定", "Hotkey settings")

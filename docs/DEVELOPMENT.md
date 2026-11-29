@@ -47,6 +47,8 @@
 | `src/icons.rs` | 取得視窗圖示並轉成 egui texture（含快取） |
 | `src/mover.rs` | 搬移視窗的座標換算與 Win32 呼叫 |
 | `src/toolbar.rs` | 工具列圖示按鈕與以 painter 繪製的圖示 |
+| `src/window_chrome.rs` | 自繪標題列：應用程式圖示、拖曳區、最小化／最大化／關閉三顆鈕 |
+| `src/win_frame.rs` | 自繪標題列需要的原生視窗程序：保留邊框、縮放區、最大化鈕的貼齊版面 |
 | `src/tray.rs` | 系統匣圖示、右鍵選單、顯示／隱藏主視窗 |
 | `src/hotkey.rs` | 全域快捷鍵：組合鍵的解析與格式、專用執行緒註冊與接收 `WM_HOTKEY` |
 | `src/single_instance.rs` | 單一執行個體（具名 Mutex／Event） |
@@ -106,6 +108,27 @@
 - 右鍵選單「結束」：設定旗標、對主視窗送 `WM_CLOSE` 走正常關閉流程；若視窗隱藏時沒有被處理，1.5 秒後強制結束行程。
 - 若系統匣圖示建立失敗，程式會直接顯示主視窗，且關閉視窗就是結束程式，避免使用者找不到它。
 
+### 自繪標題列（`window_chrome.rs`、`win_frame.rs`）
+
+主視窗以 `with_decorations(false)` 建立，不用系統標題列，**主工具列兼任標題列**。做法參考 FEditor 的 `docs/windows-titlebar.md`（那裡有完整的問題與除錯記錄）。
+
+| 項目 | 規格 |
+|---|---|
+| 工具列高度 | 42 = 圖示 32 + 上下各留白 5；其他按鈕（34 高）在其中垂直置中 |
+| 工具列內距 | 上、下、右為 0（視窗按鈕緊貼上緣與右緣），左為 4 |
+| 圖示 | 取自 `icon.ico` 手工調過線條的原生尺寸，存成 `assets/icon-32.png`、`icon-48.png`、`icon-64.png`，依 `32 × pixels_per_point` 挑 32／48／64，並放在整數像素位置避免插值變糊 |
+| 視窗按鈕 | 46×42，緊貼；滑過去底色填滿整格、無圓角。最小化與最大化為淺灰底（`Palette::hover`），關閉為紅底（`#E81123`）白字 |
+| 提示文字 | 「最小化」「還原／最大化」「關閉」（英文 Minimize／Restore／Maximize／Close） |
+
+- **拖曳與最大化**：工具列先登記整條的拖曳區（`window_chrome::drag_area`），**要在其他元件之前登記**，按鈕疊在上面，點到按鈕才不會變成拖曳視窗。按下開始拖曳送 `ViewportCommand::StartDrag`，雙按送 `Maximized(!目前狀態)`。
+- **關閉鈕**送 `ViewportCommand::Close`，由 `App::logic` 攔下，有系統匣時改為縮回系統匣。
+- **視窗程序**（`win_frame::install`，在 `main.rs` 取得 HWND 後呼叫；以 `SetWindowLongPtrW(GWLP_WNDPROC)` 掛上，不用 `SetWindowSubclass`）攔三種訊息：
+  - `WM_NCCALCSIZE`：**保留原生的左、右、下邊框**，只把標題列收回客戶區；最大化時上緣再加上 `SM_CYSIZEFRAME + SM_CXPADDEDBORDER`，避免內容被裁切。這是 Windows 11 貼齊版面選單會出現的關鍵，不能把整個非客戶區清空。裝好之後立刻 `SetWindowPos(SWP_FRAMECHANGED …)` 強迫重算。
+  - `WM_NCHITTEST`：未最大化時，邊緣 6 點（四角 12 點，依 DPI 放大）回傳 `HTLEFT`、`HTTOP`、`HTTOPLEFT`…；在自繪最大化鈕範圍內回傳 `HTMAXBUTTON`；其餘一律 `HTCLIENT`。`lParam` 座標是有號 16 位元。
+  - 最大化鈕上的滑鼠訊息：回傳 `HTMAXBUTTON` 後，這些訊息會變成非客戶區訊息，不會到 egui。所以 `WM_NCMOUSEMOVE` 設懸停旗標（UI 畫灰底，訊息照常交還系統，貼齊版面靠它觸發）、`WM_NCLBUTTONUP` 送 `WM_SYSCOMMAND`（`SC_MAXIMIZE`／`SC_RESTORE`）、`WM_NCLBUTTONDOWN` 回傳 0。旗標亮著時每個畫面用 `GetCursorPos` 重新確認，約每 60 ms 重繪。
+- 代價：滑鼠停在最大化鈕上時 egui 看不到游標，所以這顆鈕**沒有 tooltip**（由貼齊版面選單取代）。
+- 與系統匣的啟動流程相容：`install` 在 `make_invisible_for_startup` 之前呼叫，視窗仍是先全透明、第二個影格再隱藏。
+
 ### 全域快捷鍵（`hotkey.rs`、`app.rs`）
 
 - 預設 `Ctrl+Shift+M`，按下時呼叫 `tray::show_main()` 顯示主視窗並喚到前景。使用 Win32 `RegisterHotKey`（加上 `MOD_NOREPEAT`），不需額外相依套件。
@@ -154,7 +177,7 @@
 - 風格參考 Windows 11 Fluent：中性底色、細框群組（標題嵌在框線上）、內部白色清單區、灰色細線條圖示。
 - 配色定義在 `app.rs` 的 `Palette`：淺色取自鋼彈 RX-78-2（藍、紅、黃、灰），深色取自新世紀福音戰士初號機（暗紫、螢光綠、橘）。大面積使用中性色，鮮豔色只用在各螢幕的圖示與拖放高亮。
 - 淺色／深色各自設定一次 egui 樣式，切換時由 egui 依主題套用。
-- 工具列規格：高度 42、內距四邊 4、按鈕 34×34、圖示畫布 20×20 置中、按鈕間距 4；一般按鈕圓角 4、狀態按鈕圓角 8；分隔線寬 1，上下外距 5、左右外距 4。工具列圖示全部以 painter 繪製（`toolbar.rs`），不依賴圖檔。
+- 工具列規格：高度 42、內距上下右 0／左 4（見〈自繪標題列〉）、按鈕 34×34、圖示畫布 20×20 置中、按鈕間距 4；一般按鈕圓角 4、狀態按鈕圓角 8；分隔線寬 1，上下外距 5、左右外距 4。工具列圖示全部以 painter 繪製（`toolbar.rs`），不依賴圖檔。
 
 ### 圖形後端
 

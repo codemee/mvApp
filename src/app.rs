@@ -16,6 +16,7 @@ use crate::mover::{self, MoveError};
 use crate::settings::Settings;
 use crate::toolbar::{self, IconFn};
 use crate::tray::{self, Tray};
+use crate::window_chrome;
 use crate::windows_list::{self, WinInfo, hwnd_of};
 
 const REFRESH: Duration = Duration::from_millis(600);
@@ -175,6 +176,8 @@ pub struct App {
     hotkey_panel: bool,
     /// 正在錄製新的快捷鍵（此時全域快捷鍵會暫時取消註冊，否則按下舊組合會被攔截）。
     capturing: bool,
+    /// 工具列最左邊的應用程式圖示（含各尺寸的 texture 快取）。
+    app_icon: window_chrome::AppIcon,
     /// 錄製中上一次偵測到的實際按鍵狀態（判斷「剛按下」用）。
     key_state: hotkey::KeyState,
     hotkey_msg: Option<HotkeyMsg>,
@@ -214,6 +217,7 @@ impl App {
             startup_frames: 0,
             hotkey_panel: false,
             capturing: false,
+            app_icon: window_chrome::AppIcon::default(),
             key_state: [false; 256],
             hotkey_msg: None,
         };
@@ -507,23 +511,41 @@ impl eframe::App for App {
         let mut start_capture = false;
         let mut reset_hotkey = false;
 
-        // 工具列：左側為重新整理；右側為兩個扁平三態單鍵（語言、配色），點一下切換到下一個狀態
+        // 工具列兼任標題列：最左是應用程式圖示，接著是重新整理；
+        // 右側依序為快捷鍵設定、語言與配色（兩個扁平三態單鍵，點一下切換到下一個狀態），最右是最小化／最大化／關閉
         let mut new_settings = self.settings;
         egui::Panel::top("toolbar")
             // 工具列下方不畫分隔線（畫面較簡潔）；高度固定，也不需要拖曳調整
             .show_separator_line(false)
             .resizable(false)
-            // 工具列：內距四邊 4、按鈕 34×34 → 高度 42；同組按鈕間距 4
-            .frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::same(4)))
+            // 高度 42（圖示 32＋上下各留白 5），按鈕 34×34 在其中垂直置中；同組按鈕間距 4。
+            // 上、下、右內距為 0，讓視窗按鈕緊貼視窗的上緣與右緣；只有左側留 4。
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.bg)
+                    .inner_margin(egui::Margin { left: 4, right: 0, top: 0, bottom: 0 }),
+            )
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.horizontal(|ui| {
+                // 整條工具列登記成拖曳視窗的區域；要在其他元件之前登記，按鈕疊在上面才不會變成拖曳
+                let bar = egui::Rect::from_min_size(
+                    ui.max_rect().min,
+                    Vec2::new(ui.available_width(), window_chrome::BAR_HEIGHT),
+                );
+                window_chrome::drag_area(ui, bar);
+                let row = Vec2::new(ui.available_width(), window_chrome::BAR_HEIGHT);
+                ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.app_icon.show(ui);
                     let rn = toolbar::RADIUS_NORMAL;
                     if toolbar::icon_button(ui, tr.refresh(), toolbar::icon_refresh, rn, pal.muted, pal.bg, pal.hover) {
                         refresh_now = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // 右到左：先放配色（最右），再放語言
+                        // 右到左：先放視窗按鈕（最右），再放配色、語言、快捷鍵設定
+                        let colors = window_chrome::Colors { hover: pal.hover, glyph: pal.text };
+                        window_chrome::buttons(ui, colors, tr);
+                        ui.add_space(4.0);
+
                         let (icon, tip, next): (IconFn, &str, ThemePreference) = match self.settings.theme {
                             ThemePreference::System => (toolbar::icon_system, tr.theme_system(), ThemePreference::Light),
                             ThemePreference::Light => (toolbar::icon_sun, tr.theme_light(), ThemePreference::Dark),

@@ -11,6 +11,8 @@ mod settings;
 mod single_instance;
 mod toolbar;
 mod tray;
+mod win_frame;
+mod window_chrome;
 mod windows_list;
 
 use eframe::egui;
@@ -87,6 +89,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
             .with_title(i18n::Tr(lang).app_title())
+            // 沒有系統標題列：由主工具列兼任（見 window_chrome / win_frame）
+            .with_decorations(false)
             .with_inner_size([900.0, 520.0])
             .with_min_inner_size([400.0, 300.0])
             // 啟動時只顯示在系統匣，雙按系統匣圖示才顯示主視窗
@@ -103,6 +107,7 @@ fn main() -> eframe::Result {
             // 記下主視窗 HWND，供系統匣事件直接顯示／隱藏視窗
             if let Ok(RawWindowHandle::Win32(h)) = cc.window_handle().map(|h| h.as_raw()) {
                 tray::set_main_hwnd(h.hwnd.get());
+                win_frame::install(h.hwnd.get(), cc.egui_ctx.clone());
                 tray::make_invisible_for_startup();
             }
             Ok(Box::new(app::App::new(&cc.egui_ctx, ICON_PNG)))

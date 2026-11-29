@@ -47,6 +47,8 @@ For general usage see the [README](../README.en.md). This document is for develo
 | `src/icons.rs` | Fetching window icons and turning them into egui textures (with a cache) |
 | `src/mover.rs` | Coordinate mapping and Win32 calls for moving a window |
 | `src/toolbar.rs` | Toolbar icon buttons and the icons drawn with a painter |
+| `src/window_chrome.rs` | Custom title bar: application icon, drag area, minimize / maximize / close buttons |
+| `src/win_frame.rs` | The native window procedure the custom title bar needs: keeping the frame, resize zones, snap layouts on the maximize button |
 | `src/tray.rs` | Tray icon, right-click menu, showing/hiding the main window |
 | `src/hotkey.rs` | Global hotkey: parsing and formatting key combinations, a dedicated thread that registers it and receives `WM_HOTKEY` |
 | `src/single_instance.rs` | Single instance (named mutex / event) |
@@ -106,6 +108,27 @@ When converting an `HICON` to RGBA, old icons without an alpha channel get their
 - The right-click menu "Exit" sets a flag and posts `WM_CLOSE` to the main window to follow the normal close path; if that is not handled while the window is hidden, the process is forcibly ended after 1.5 seconds.
 - If creating the tray icon fails, the main window is shown directly and closing it quits the program, so users can't lose the app.
 
+### Custom title bar (`window_chrome.rs`, `win_frame.rs`)
+
+The main window is created with `with_decorations(false)`, so there is no system title bar and **the main toolbar doubles as the title bar**. The approach follows FEditor's `docs/windows-titlebar.md` (which has the full history of problems and debugging).
+
+| Item | Spec |
+|---|---|
+| Toolbar height | 42 = icon 32 + 5 margin above and below; the other buttons (34 high) are vertically centered in it |
+| Toolbar padding | 0 top, bottom and right (window buttons touch the top and right edges), 4 on the left |
+| Icon | The hand-tuned native sizes from `icon.ico`, saved as `assets/icon-32.png`, `icon-48.png`, `icon-64.png`; 32 / 48 / 64 is chosen from `32 x pixels_per_point` and placed on whole pixels so interpolation doesn't blur it |
+| Window buttons | 46x42, touching each other; on hover the fill covers the whole cell with no rounding. Minimize and maximize get a light gray fill (`Palette::hover`), close gets red (`#E81123`) with a white glyph |
+| Tooltips | "Minimize", "Restore / Maximize", "Close" (Traditional Chinese: 最小化、還原／最大化、關閉) |
+
+- **Dragging and maximizing**: the toolbar first registers one full-width drag area (`window_chrome::drag_area`), which **must be registered before the other widgets** so the buttons sit on top and clicking them doesn't drag the window. Pressing starts a drag with `ViewportCommand::StartDrag`; a double click sends `Maximized(!current)`.
+- **The close button** sends `ViewportCommand::Close`, which `App::logic` intercepts and turns into "go back to the tray" when there is a tray icon.
+- **Window procedure** (`win_frame::install`, called from `main.rs` once the HWND is known; attached with `SetWindowLongPtrW(GWLP_WNDPROC)`, not `SetWindowSubclass`) intercepts three kinds of messages:
+  - `WM_NCCALCSIZE`: **keeps the native left, right and bottom borders** and only gives the title bar back to the client area; when maximized it adds `SM_CYSIZEFRAME + SM_CXPADDEDBORDER` to the top so content isn't clipped. This is what makes the Windows 11 snap layouts menu appear; clearing the whole non-client area does not work. Right after installing, `SetWindowPos(SWP_FRAMECHANGED ...)` forces a recalculation.
+  - `WM_NCHITTEST`: when not maximized, the edges (6 points, 12 at the corners, scaled by DPI) return `HTLEFT`, `HTTOP`, `HTTOPLEFT` and so on; inside the custom maximize button it returns `HTMAXBUTTON`; everything else is `HTCLIENT`. The `lParam` coordinates are signed 16-bit.
+  - Mouse messages on the maximize button: after `HTMAXBUTTON` is returned they become non-client messages and never reach egui. So `WM_NCMOUSEMOVE` sets a hover flag (the UI draws the gray fill; the message is passed on to the system, which is what triggers snap layouts), `WM_NCLBUTTONUP` posts `WM_SYSCOMMAND` (`SC_MAXIMIZE` / `SC_RESTORE`), and `WM_NCLBUTTONDOWN` returns 0. While the flag is set, every frame re-checks with `GetCursorPos` and repaints about every 60 ms.
+- Trade-off: while the mouse is on the maximize button egui can't see the cursor, so that button has **no tooltip** (the snap layouts menu replaces it).
+- Compatible with the tray startup flow: `install` runs before `make_invisible_for_startup`, so the window is still made fully transparent first and hidden on the second frame.
+
 ### Global hotkey (`hotkey.rs`, `app.rs`)
 
 - Default `Ctrl+Shift+M`. Pressing it calls `tray::show_main()`, which shows the main window and brings it to the foreground. It uses Win32 `RegisterHotKey` (with `MOD_NOREPEAT`), so no extra dependency is needed.
@@ -154,7 +177,7 @@ When converting an `HICON` to RGBA, old icons without an alpha channel get their
 - The look follows Windows 11 Fluent: a neutral background, thin-bordered groups (title set into the border), a white list area inside, and gray thin-line icons.
 - Colors are defined in `Palette` in `app.rs`: the light theme takes its colors from the Gundam RX-78-2 (blue, red, yellow, gray) and the dark theme from Neon Genesis Evangelion Unit-01 (dark purple, neon green, orange). Large areas use neutral colors; the vivid colors are only used for the per-monitor icons and the drop highlight.
 - The egui style is configured once for light and once for dark; egui applies the right one when the theme changes.
-- Toolbar spec: height 42, padding 4 on all sides, buttons 34x34, icon canvas 20x20 centered, 4 px between buttons; regular buttons have radius 4 and state buttons radius 8; the separator is 1 px wide with 5 px vertical and 4 px horizontal margins. All toolbar icons are drawn with a painter (`toolbar.rs`), with no image files.
+- Toolbar spec: height 42, padding 0 top/bottom/right and 4 left (see "Custom title bar"), buttons 34x34, icon canvas 20x20 centered, 4 px between buttons; regular buttons have radius 4 and state buttons radius 8; the separator is 1 px wide with 5 px vertical and 4 px horizontal margins. All toolbar icons are drawn with a painter (`toolbar.rs`), with no image files.
 
 ### Graphics backend
 
