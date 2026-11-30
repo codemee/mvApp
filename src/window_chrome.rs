@@ -15,11 +15,9 @@ use eframe::egui::{
 use crate::i18n::Tr;
 
 /// 應用程式圖示的邊長。
-const ICON_SIZE: f32 = 32.0;
-/// 圖示上下各留的空白。
-const ICON_MARGIN: f32 = 5.0;
-/// 工具列（兼標題列）的高度：由圖示加上下留白決定，其他按鈕在這個高度裡垂直置中。
-pub const BAR_HEIGHT: f32 = ICON_SIZE + 2.0 * ICON_MARGIN;
+const ICON_SIZE: f32 = 24.0;
+/// 工具列（兼標題列）的高度：34 高的按鈕加上下各 4 的留白；圖示與其他按鈕都在這個高度裡垂直置中。
+pub const BAR_HEIGHT: f32 = 42.0;
 /// 視窗按鈕的寬度（高度與工具列同高，緊貼視窗上緣與右緣）。
 const BUTTON_WIDTH: f32 = 46.0;
 /// 關閉鈕滑鼠移上去的底色（Windows 慣用的紅色）。
@@ -28,7 +26,7 @@ const CLOSE_HOVER: Color32 = Color32::from_rgb(232, 17, 35);
 /// 工具列最左邊的應用程式圖示。
 ///
 /// 用 256 像素的大圖縮到這麼小，細線會糊掉；ico 裡有手工調過線條粗細的小尺寸，
-/// 這裡依實際像素數挑 32／48／64（100%、150%、200% 縮放），而且圖放在整數像素的位置，才不會被插值弄糊。
+/// 這裡依實際像素數挑最接近的原生尺寸，而且圖放在整數像素的位置，才不會被插值弄糊。
 #[derive(Default)]
 pub struct AppIcon {
     textures: HashMap<u32, TextureHandle>,
@@ -38,7 +36,9 @@ impl AppIcon {
     fn texture(&mut self, ctx: &egui::Context, px: u32) -> Option<&TextureHandle> {
         if !self.textures.contains_key(&px) {
             let bytes: &[u8] = match px {
+                24 => include_bytes!("../assets/icon-24.png"),
                 32 => include_bytes!("../assets/icon-32.png"),
+                40 => include_bytes!("../assets/icon-40.png"),
                 48 => include_bytes!("../assets/icon-48.png"),
                 _ => include_bytes!("../assets/icon-64.png"),
             };
@@ -55,13 +55,8 @@ impl AppIcon {
         let (slot, _) = ui.allocate_exact_size(vec2(ICON_SIZE + 4.0, BAR_HEIGHT), Sense::hover());
         let ppp = ui.ctx().pixels_per_point();
         let wanted = (ICON_SIZE * ppp).round();
-        let px = if wanted <= 32.0 {
-            32
-        } else if wanted <= 48.0 {
-            48
-        } else {
-            64
-        };
+        // ico 裡有的原生尺寸：24、32、40、48、64；挑不小於需要像素數的最小一個
+        let px = [24, 32, 40, 48, 64].into_iter().find(|&s| wanted <= s as f32).unwrap_or(64);
         let snap = |v: f32| (v * ppp).round() / ppp;
         let size = px as f32 / ppp;
         let min = Pos2::new(snap(slot.center().x - size / 2.0), snap(slot.center().y - size / 2.0));

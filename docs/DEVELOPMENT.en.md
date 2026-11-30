@@ -114,9 +114,9 @@ The main window is created with `with_decorations(false)`, so there is no system
 
 | Item | Spec |
 |---|---|
-| Toolbar height | 42 = icon 32 + 5 margin above and below; the other buttons (34 high) are vertically centered in it |
+| Toolbar height | Fixed at 42 (`BAR_HEIGHT`) = 34-high buttons plus 4 above and below; the 24x24 icon and the other buttons are vertically centered in it |
 | Toolbar padding | 0 top, bottom and right (window buttons touch the top and right edges), 4 on the left |
-| Icon | The hand-tuned native sizes from `icon.ico`, saved as `assets/icon-32.png`, `icon-48.png`, `icon-64.png`; 32 / 48 / 64 is chosen from `32 x pixels_per_point` and placed on whole pixels so interpolation doesn't blur it |
+| Icon | The hand-tuned native sizes from `icon.ico`, saved as `assets/icon-24.png`, `icon-32.png`, `icon-40.png`, `icon-48.png`, `icon-64.png`; the smallest one not smaller than `24 x pixels_per_point` is chosen (24 at 100%, 32 at 125%, 40 at 150%, 48 at 200%) and placed on whole pixels so interpolation doesn't blur it |
 | Window buttons | 46x42, touching each other; on hover the fill covers the whole cell with no rounding. Minimize and maximize get a light gray fill (`Palette::hover`), close gets red (`#E81123`) with a white glyph |
 | Tooltips | "Minimize", "Restore / Maximize", "Close" (Traditional Chinese: 最小化、還原／最大化、關閉) |
 
