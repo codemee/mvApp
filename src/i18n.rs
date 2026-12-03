@@ -85,7 +85,10 @@ impl Tr {
         }
     }
     pub fn hint(self) -> &'static str {
-        self.pick("把圖示拖放到其他螢幕的窗格即可搬移視窗。", "Drag an icon onto another monitor's pane to move that window.")
+        self.pick(
+            "把圖示拖放到其他螢幕的窗格即可搬移視窗。",
+            "Drag an icon onto another monitor's pane to move that window.",
+        )
     }
     pub fn refresh(self) -> &'static str {
         self.pick("重新整理", "Refresh")

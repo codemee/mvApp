@@ -471,6 +471,15 @@ impl eframe::App for App {
         if !egui::DragAndDrop::has_any_payload(ctx) && self.last.elapsed() >= REFRESH {
             self.refresh();
         }
+        // 按 Esc 等同按關閉鈕（走下面同一條關閉流程：有系統匣時縮回系統匣）。
+        // 錄製快捷鍵時 Esc 是「取消錄製」、拖曳視窗圖示時 Esc 是「取消拖曳」，這兩種情況不關視窗。
+        if self.startup_frames >= 2
+            && !self.capturing
+            && !egui::DragAndDrop::has_any_payload(ctx)
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // 按下關閉：有系統匣時改為縮回系統匣（從系統匣選單結束時則放行）
         if self.tray.is_some()
             && !tray::quit_requested()

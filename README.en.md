@@ -16,7 +16,9 @@ Open the main window and you get one pane per monitor, listing the windows curre
 
 ## How to use it
 - **Move a window**: drag its icon onto another monitor's pane and release. The window keeps its relative position and size; a maximized window stays maximized after moving, and a minimized one stays minimized.
+- **Move with a system shortcut**: the built-in Windows shortcut `Win`+`Shift`+Arrow (`←` / `→`) also moves the *active* window to the adjacent monitor, but you must switch to that application first, which is a hassle, and pressed inside the mvApp window it moves mvApp itself. Avoiding that is exactly what mvApp is for: open it and every window is visible at a glance, so you can move programs to the monitor you want quickly, all from a single window.
 - **Switch to a window**: click its icon.
+- **Close the main window**: click the close button at the top right, or press `Esc` in the main window; either one only goes back to the tray. (While recording a hotkey, `Esc` cancels the recording and does not close the window.)
 - **Title bar and window buttons**: the main window has no system title bar; the toolbar doubles as one.
   - The application icon is at the far left; empty space on the toolbar drags the window, and double-clicking it toggles maximize and restore.
   - At the far right are the minimize, maximize (restore) and close buttons, which change color on hover (the close button turns red). "Close" only goes back to the tray; it does not quit the program.

@@ -105,6 +105,7 @@ When converting an `HICON` to RGBA, old icons without an alpha channel get their
   3. This way the user never sees the window flash.
 - Showing and hiding use Win32 directly on the main window HWND rather than egui `ViewportCommand`s, because tray events can fire outside egui's update loop, and a hidden window is not repainted.
 - Close button: `close_requested` is intercepted, `CancelClose` is sent and the window is hidden.
+- `Esc`: when `Esc` is pressed in the main window, `App::logic` sends `ViewportCommand::Close`, which goes through the same path as the close button (back to the tray when there is a tray icon). It is not handled while recording a hotkey (`capturing`) or dragging a window icon (`DragAndDrop::has_any_payload`), because `Esc` means "cancel" in those cases; it is also skipped for the first two startup frames.
 - The right-click menu "Exit" sets a flag and posts `WM_CLOSE` to the main window to follow the normal close path; if that is not handled while the window is hidden, the process is forcibly ended after 1.5 seconds.
 - If creating the tray icon fails, the main window is shown directly and closing it quits the program, so users can't lose the app.
 
