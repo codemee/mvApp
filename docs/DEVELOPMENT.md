@@ -47,7 +47,7 @@
 - 選單列圖示是單色 template 圖示（`assets/tray-macos.png`），系統依淺色／深色選單列自動著色。
 - **應用程式圖示**：Dock 與 Finder 的圖示完全由 app bundle 內的 `mvapp.icns` 決定，程式執行時**不呼叫** `with_icon`／`setApplicationIconImage`，所以不會因為有沒有在執行而改變。`assets/icon-macos.png` 是把圖案放在 Apple 範本圓角方塊（1024 畫布中佔 824px）上的版本，風格與 App Store、地圖、Finder 一致（macOS 會替沒有自己方塊的透明圖示加灰色底板，滿版圖示又會顯得過大）。圖案改了之後用 `uv run scripts/export_macos_icon.py` 重新產生（同時產生 `tray-macos.png`）。
 - 啟動時隱藏主視窗，`Info.plist` 設 `LSUIElement`（沒有 Dock 圖示）；`src/mac/window.rs` 在顯示視窗時切成 `Regular`（Dock 出現）、隱藏時切回 `Accessory`。
-- 雲端打包：`.github/workflows/macos.yml` 在發布 GitHub Release（或手動執行）時於 `macos-15` 跑測試、`scripts/build_macos.py`、啟動檢查，並把 DMG 與 `SHA256SUMS.txt` 附加到該 release（tag 必須等於 `v` ＋ `Cargo.toml` 版本）。
+- 雲端打包：`.github/workflows/release.yml` 在發布 GitHub Release 時，於 `macos-15` 跑測試、`scripts/build_macos.py`、啟動檢查，並把 DMG 與 `.sha256` 附加到該 release（tag 必須等於 `v` ＋ `Cargo.toml` 版本）；同一個 workflow 也在 `windows-latest` 建置 `mvapp.exe`。
 - 建置與打包：`uv run scripts/build_macos.py`，產生 `dist/macos/mvApp.app` 與 `mvApp-版本-macos-架構.dmg`（ad-hoc 簽章，沒有公證）。
 
 ## 專案結構
@@ -214,15 +214,13 @@ cargo test
 
 ## 發布流程
 
-Windows 版在**本機**發布；macOS 版由 `.github/workflows/macos.yml` 在 release 發布時於雲端打包並自動附加 DMG：
+Windows 與 macOS 的成品都由 `.github/workflows/release.yml` 在雲端打包，發布 release 時自動觸發：
 
-1. 更新 `Cargo.toml` 的版本號。
-2. `cargo build --release`，並確認 exe 可正常啟動、沒有引用 VC++ 動態函式庫。
-3. 提交並推送到 `main`。
-4. 計算 exe 的 SHA-256，寫入 release 說明（中英雙語）。
-5. 用 `gh release create vX.Y.Z target\release\mvapp.exe --notes-file ...` 建立 release 並上傳 exe。
-6. 從公開網址重新下載，比對 SHA-256 是否一致。
-7. 建立 release 會自動觸發 macOS 打包；到 Actions 確認 `Build macOS app` 成功、DMG 已出現在 release 的附件。
+1. 更新 `Cargo.toml` 的版本號（與 `Cargo.lock`），跑 `cargo test`。
+2. 提交並推送到 `main`。
+3. `gh release create vX.Y.Z --title ... --notes-file ...` 建立 release（tag 必須等於 `v` ＋ `Cargo.toml` 版本）。
+4. 到 Actions 確認 `Build release apps` 兩個 job 都成功，release 附件出現 `mvapp.exe`、`mvApp-版本-macos-arm64.dmg` 與各自的 `.sha256`。
+5. 若某個 job 失敗，修正後可手動執行該 workflow 並填入 `release_tag`，重新建置那個 tag 並覆蓋附件。
 
 ## 程式圖示
 

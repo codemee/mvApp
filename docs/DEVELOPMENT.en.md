@@ -47,7 +47,7 @@ For general usage see the [README](../README.en.md). This document is for develo
 - The menu bar icon is a monochrome template image (`assets/tray-macos.png`) that the system tints for light / dark menu bars.
 - **Application icon**: the Dock and Finder icon comes entirely from `mvapp.icns` inside the app bundle. The program never calls `with_icon` / `setApplicationIconImage` at run time, so the icon does not change depending on whether the app is running. `assets/icon-macos.png` puts the artwork on the Apple-template squircle (824px of the 1024px canvas) so it matches the App Store, Maps and Finder icons (macOS adds a gray backing plate to transparent icons without their own squircle, and full-bleed icons look too large). After changing the artwork, regenerate it (and `tray-macos.png`) with `uv run scripts/export_macos_icon.py`.
 - The main window starts hidden and `Info.plist` sets `LSUIElement` (no Dock icon); `src/mac/window.rs` switches to `Regular` (Dock icon appears) when the window is shown and back to `Accessory` when it is hidden.
-- Cloud packaging: `.github/workflows/macos.yml` runs on publishing a GitHub Release (or manually) on `macos-15`: tests, `scripts/build_macos.py`, a launch check, then attaches the DMG and `SHA256SUMS.txt` to the release (the tag must equal `v` + the `Cargo.toml` version).
+- Cloud packaging: `.github/workflows/release.yml` runs when a GitHub Release is published; on `macos-15` it runs the tests, `scripts/build_macos.py` and a launch check, then attaches the DMG and a `.sha256` to the release (the tag must equal `v` + the `Cargo.toml` version). The same workflow builds `mvapp.exe` on `windows-latest`.
 - Build and package: `uv run scripts/build_macos.py` produces `dist/macos/mvApp.app` and `mvApp-<version>-macos-<arch>.dmg` (ad-hoc signed, not notarized).
 
 ## Project structure
@@ -211,15 +211,13 @@ cargo test
 
 ## Release process
 
-The Windows build is released **locally**; the macOS build is packaged in the cloud by `.github/workflows/macos.yml` when a release is published, which attaches the DMG automatically:
+Both the Windows and macOS artifacts are packaged in the cloud by `.github/workflows/release.yml`, triggered when a release is published:
 
-1. Bump the version in `Cargo.toml`.
-2. `cargo build --release`, and check that the exe starts correctly and references no dynamic VC++ libraries.
-3. Commit and push to `main`.
-4. Compute the exe's SHA-256 and put it in the release notes (bilingual).
-5. Create the release and upload the exe with `gh release create vX.Y.Z target\release\mvapp.exe --notes-file ...`.
-6. Download it again from the public URL and compare the SHA-256.
-7. Creating the release triggers the macOS packaging; check in Actions that `Build macOS app` succeeded and the DMG appears among the release assets.
+1. Bump the version in `Cargo.toml` (and `Cargo.lock`) and run `cargo test`.
+2. Commit and push to `main`.
+3. `gh release create vX.Y.Z --title ... --notes-file ...` (the tag must equal `v` + the `Cargo.toml` version).
+4. In Actions, check that both jobs of `Build release apps` succeeded and the release assets include `mvapp.exe`, `mvApp-<version>-macos-arm64.dmg` and their `.sha256` files.
+5. If a job fails, fix it and run the workflow manually with `release_tag` set to rebuild that tag and overwrite the assets.
 
 ## Program icon
 

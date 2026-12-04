@@ -1,0 +1,110 @@
+name: Build release apps
+
+# 發布 GitHub Release 時，在雲端打包 Windows 的 mvapp.exe 與 macOS 的 DMG 並附加到該 release。
+# 也可手動執行：不填 release_tag 只驗證目前分支（成品存成 workflow artifact）；
+# 填入既有的 tag（例如 v0.4.0）則會建置該 tag 的程式碼並覆蓋附加到那個 release。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "要附加成品的既有 release tag（留空則只建置、不上傳到 release）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
+      - name: Check release version
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$RELEASE_TAG" = "v$v" || { echo "tag $RELEASE_TAG does not match Cargo.toml version $v"; exit 1; }
+      - name: Run tests
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Smoke-test the exe
+        shell: pwsh
+        run: |
+          $p = Start-Process target\release\mvapp.exe -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw "mvapp.exe exited early with code $($p.ExitCode)" }
+          Stop-Process $p
+      - name: Checksum
+        shell: pwsh
+        run: |
+          mkdir dist
+          Copy-Item target\release\mvapp.exe dist\mvapp.exe
+          $h = (Get-FileHash dist\mvapp.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  mvapp.exe" | Out-File -Encoding ascii dist\mvapp.exe.sha256
+      - name: Store download artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mvApp-windows-x64
+          path: dist/*
+          if-no-files-found: error
+      - name: Attach files to GitHub Release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release upload "$RELEASE_TAG" dist/mvapp.exe dist/mvapp.exe.sha256 --clobber
+
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.15"
+      - name: Check release version
+        if: env.RELEASE_TAG != ''
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$RELEASE_TAG" = "v$v" || { echo "tag $RELEASE_TAG does not match Cargo.toml version $v"; exit 1; }
+      - name: Run tests
+        run: cargo test --locked
+      - name: Build, sign (ad-hoc) and package
+        run: uv run scripts/build_macos.py
+      - name: Smoke-test the bundled app
+        run: |
+          dist/macos/mvApp.app/Contents/MacOS/mvapp &
+          pid=$!
+          sleep 5
+          kill -0 $pid && echo "app is running"
+          kill $pid
+      - name: Checksum
+        working-directory: dist/macos
+        run: for f in *.dmg; do shasum -a 256 "$f" > "$f.sha256"; done
+      - name: Store download artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mvApp-macos
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.dmg.sha256
+          if-no-files-found: error
+      - name: Attach files to GitHub Release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" dist/macos/*.dmg dist/macos/*.dmg.sha256 --clobber
