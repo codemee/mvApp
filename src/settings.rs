@@ -1,4 +1,4 @@
-//! 使用者設定（配色、語言、快捷鍵），存於 %APPDATA%\mvapp\settings.txt。
+//! 使用者設定（配色、語言、快捷鍵），存於 %APPDATA%\mvapp\settings.txt（macOS 為 ~/Library/Application Support/mvapp/settings.txt）。
 
 use std::path::PathBuf;
 
@@ -22,7 +22,7 @@ impl Default for Settings {
 }
 
 fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("mvapp").join("settings.txt"))
+    crate::platform_dirs::config_dir().map(|d| d.join("settings.txt"))
 }
 
 fn theme_str(t: ThemePreference) -> &'static str {

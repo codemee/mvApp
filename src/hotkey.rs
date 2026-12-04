@@ -4,21 +4,12 @@
 //! 處理執行緒訊息，所以另開一條專用執行緒跑自己的訊息迴圈；變更快捷鍵時以
 //! `PostThreadMessageW` 通知它重新註冊，並同步等待結果（成功／已被其他程式佔用）。
 
-use std::sync::{OnceLock, mpsc};
-use std::time::Duration;
-
 use eframe::egui;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-    UnregisterHotKey,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY,
-};
 
-use crate::tray;
+#[cfg(target_os = "macos")]
+pub use crate::mac::hotkey::{KeyState, poll_pressed, set, snapshot, start};
+#[cfg(windows)]
+pub use win::{KeyState, poll_pressed, set, snapshot, start};
 
 /// 一組快捷鍵：修飾鍵＋一個主鍵（Windows 虛擬鍵碼）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,20 +84,6 @@ impl Hotkey {
         let vk = key_from_name(key.name())?;
         Some(Hotkey { ctrl: m.ctrl, alt: m.alt, shift: m.shift, vk })
     }
-
-    fn modifiers(&self) -> HOT_KEY_MODIFIERS {
-        let mut m = MOD_NOREPEAT;
-        if self.ctrl {
-            m |= MOD_CONTROL;
-        }
-        if self.alt {
-            m |= MOD_ALT;
-        }
-        if self.shift {
-            m |= MOD_SHIFT;
-        }
-        m
-    }
 }
 
 /// 虛擬鍵碼 → 顯示名稱（A–Z、0–9、F1–F12）。
@@ -132,106 +109,142 @@ fn key_from_name(name: &str) -> Option<u32> {
     }
 }
 
-/// 各虛擬鍵上一次偵測到的按下狀態（用來判斷「剛按下」）。
-pub type KeyState = [bool; 256];
+#[cfg(windows)]
+mod win {
+    use std::sync::{OnceLock, mpsc};
+    use std::time::Duration;
 
-fn is_down(vk: u32) -> bool {
-    unsafe { (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0 }
-}
+    use eframe::egui;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+        UnregisterHotKey,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY,
+    };
 
-/// 支援作為主鍵的虛擬鍵碼：0–9、A–Z、F1–F12。
-fn supported_vks() -> impl Iterator<Item = u32> {
-    (0x30..=0x39).chain(0x41..=0x5A).chain(0x70..=0x7B)
-}
+    use super::Hotkey;
+    use crate::tray;
 
-/// 目前的按鍵狀態快照；開始錄製時先拍一張，避免把「已經按著」的鍵當成新按下。
-pub fn snapshot() -> KeyState {
-    let mut s = [false; 256];
-    for vk in supported_vks() {
-        s[vk as usize] = is_down(vk);
-    }
-    s
-}
-
-/// 直接向系統查詢實際按鍵，回傳這次「剛按下」的組合（含當下的 Ctrl／Alt／Shift）。
-///
-/// 錄製快捷鍵不能只靠 egui 的按鍵事件：egui-winit 會把 Ctrl+X/C/V 轉成剪貼簿事件，
-/// 且剪貼簿沒有可貼上的內容時連事件都不會送，這幾組就完全收不到。
-pub fn poll_pressed(prev: &mut KeyState) -> Option<Hotkey> {
-    let mut found = None;
-    for vk in supported_vks() {
-        let down = is_down(vk);
-        if down && !prev[vk as usize] && found.is_none() {
-            found = Some(Hotkey { ctrl: is_down(0x11), alt: is_down(0x12), shift: is_down(0x10), vk });
-        }
-        prev[vk as usize] = down;
-    }
-    found
-}
-
-const HOTKEY_ID: i32 = 1;
-
-struct Worker {
-    tid: u32,
-    tx: mpsc::Sender<(Option<Hotkey>, mpsc::Sender<bool>)>,
-}
-
-static WORKER: OnceLock<Worker> = OnceLock::new();
-
-/// 啟動快捷鍵執行緒（只需呼叫一次）。按下快捷鍵時顯示主視窗並請 egui 重繪。
-pub fn start(ctx: &egui::Context) {
-    let ctx = ctx.clone();
-    let (ready_tx, ready_rx) = mpsc::channel::<u32>();
-    let (tx, rx) = mpsc::channel::<(Option<Hotkey>, mpsc::Sender<bool>)>();
-    std::thread::spawn(move || unsafe {
-        let mut msg = MSG::default();
-        // 先讓系統替這條執行緒建立訊息佇列，之後 PostThreadMessageW 才不會失敗
-        let _ = PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_NOREMOVE);
-        let _ = ready_tx.send(GetCurrentThreadId());
-        let mut registered = false;
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            match msg.message {
-                WM_HOTKEY => {
-                    tray::show_main();
-                    ctx.request_repaint();
-                }
-                WM_APP => {
-                    while let Ok((hk, reply)) = rx.try_recv() {
-                        if registered {
-                            let _ = UnregisterHotKey(None, HOTKEY_ID);
-                            registered = false;
-                        }
-                        let ok = match hk {
-                            None => true,
-                            Some(h) => {
-                                registered = RegisterHotKey(None, HOTKEY_ID, h.modifiers(), h.vk).is_ok();
-                                registered
-                            }
-                        };
-                        let _ = reply.send(ok);
-                    }
-                }
-                _ => {}
+    impl Hotkey {
+        fn modifiers(&self) -> HOT_KEY_MODIFIERS {
+            let mut m = MOD_NOREPEAT;
+            if self.ctrl {
+                m |= MOD_CONTROL;
             }
+            if self.alt {
+                m |= MOD_ALT;
+            }
+            if self.shift {
+                m |= MOD_SHIFT;
+            }
+            m
         }
-    });
-    if let Ok(tid) = ready_rx.recv() {
-        let _ = WORKER.set(Worker { tid, tx });
     }
-}
 
-/// 註冊新的快捷鍵（先取消舊的）；`None` 表示只取消。
-/// 回傳 `false` 代表註冊失敗，通常是該組合已被其他程式佔用。
-pub fn set(hk: Option<Hotkey>) -> bool {
-    let Some(w) = WORKER.get() else { return false };
-    let (reply_tx, reply_rx) = mpsc::channel();
-    if w.tx.send((hk, reply_tx)).is_err() {
-        return false;
+    /// 各虛擬鍵上一次偵測到的按下狀態（用來判斷「剛按下」）。
+    pub type KeyState = [bool; 256];
+
+    fn is_down(vk: u32) -> bool {
+        unsafe { (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0 }
     }
-    unsafe {
-        let _ = PostThreadMessageW(w.tid, WM_APP, WPARAM(0), LPARAM(0));
+
+    /// 支援作為主鍵的虛擬鍵碼：0–9、A–Z、F1–F12。
+    fn supported_vks() -> impl Iterator<Item = u32> {
+        (0x30..=0x39).chain(0x41..=0x5A).chain(0x70..=0x7B)
     }
-    reply_rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+
+    /// 目前的按鍵狀態快照；開始錄製時先拍一張，避免把「已經按著」的鍵當成新按下。
+    pub fn snapshot() -> KeyState {
+        let mut s = [false; 256];
+        for vk in supported_vks() {
+            s[vk as usize] = is_down(vk);
+        }
+        s
+    }
+
+    /// 直接向系統查詢實際按鍵，回傳這次「剛按下」的組合（含當下的 Ctrl／Alt／Shift）。
+    ///
+    /// 錄製快捷鍵不能只靠 egui 的按鍵事件：egui-winit 會把 Ctrl+X/C/V 轉成剪貼簿事件，
+    /// 且剪貼簿沒有可貼上的內容時連事件都不會送，這幾組就完全收不到。
+    pub fn poll_pressed(prev: &mut KeyState) -> Option<Hotkey> {
+        let mut found = None;
+        for vk in supported_vks() {
+            let down = is_down(vk);
+            if down && !prev[vk as usize] && found.is_none() {
+                found = Some(Hotkey { ctrl: is_down(0x11), alt: is_down(0x12), shift: is_down(0x10), vk });
+            }
+            prev[vk as usize] = down;
+        }
+        found
+    }
+
+    const HOTKEY_ID: i32 = 1;
+
+    struct Worker {
+        tid: u32,
+        tx: mpsc::Sender<(Option<Hotkey>, mpsc::Sender<bool>)>,
+    }
+
+    static WORKER: OnceLock<Worker> = OnceLock::new();
+
+    /// 啟動快捷鍵執行緒（只需呼叫一次）。按下快捷鍵時顯示主視窗並請 egui 重繪。
+    pub fn start(ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        let (ready_tx, ready_rx) = mpsc::channel::<u32>();
+        let (tx, rx) = mpsc::channel::<(Option<Hotkey>, mpsc::Sender<bool>)>();
+        std::thread::spawn(move || unsafe {
+            let mut msg = MSG::default();
+            // 先讓系統替這條執行緒建立訊息佇列，之後 PostThreadMessageW 才不會失敗
+            let _ = PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_NOREMOVE);
+            let _ = ready_tx.send(GetCurrentThreadId());
+            let mut registered = false;
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                match msg.message {
+                    WM_HOTKEY => {
+                        tray::show_main();
+                        ctx.request_repaint();
+                    }
+                    WM_APP => {
+                        while let Ok((hk, reply)) = rx.try_recv() {
+                            if registered {
+                                let _ = UnregisterHotKey(None, HOTKEY_ID);
+                                registered = false;
+                            }
+                            let ok = match hk {
+                                None => true,
+                                Some(h) => {
+                                    registered = RegisterHotKey(None, HOTKEY_ID, h.modifiers(), h.vk).is_ok();
+                                    registered
+                                }
+                            };
+                            let _ = reply.send(ok);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if let Ok(tid) = ready_rx.recv() {
+            let _ = WORKER.set(Worker { tid, tx });
+        }
+    }
+
+    /// 註冊新的快捷鍵（先取消舊的）；`None` 表示只取消。
+    /// 回傳 `false` 代表註冊失敗，通常是該組合已被其他程式佔用。
+    pub fn set(hk: Option<Hotkey>) -> bool {
+        let Some(w) = WORKER.get() else { return false };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if w.tx.send((hk, reply_tx)).is_err() {
+            return false;
+        }
+        unsafe {
+            let _ = PostThreadMessageW(w.tid, WM_APP, WPARAM(0), LPARAM(0));
+        }
+        reply_rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+    }
 }
 
 #[cfg(test)]

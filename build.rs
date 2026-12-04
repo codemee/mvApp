@@ -13,6 +13,11 @@ use std::{env, fs};
 const APP_NAME: &str = "mvApp-應用程式歸位器";
 
 fn main() {
+    // 資源（manifest、圖示、版本資訊）只用在 Windows；macOS 的圖示由 app bundle 提供（見 packaging/macos）
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        println!("cargo:rerun-if-changed=build.rs");
+        return;
+    }
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let num = |k: &str| env::var(k).ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);

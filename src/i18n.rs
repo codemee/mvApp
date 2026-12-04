@@ -1,7 +1,5 @@
 //! 介面語系（繁體中文 / English）與系統語系偵測。
 
-use windows::Win32::Globalization::GetUserDefaultLocaleName;
-
 use crate::mover::MoveError;
 
 /// 應用程式顯示名稱。需與 build.rs 的 `APP_NAME` 一致（後者寫入 exe 的版本資訊）。
@@ -53,15 +51,22 @@ impl LangPref {
 
 /// 偵測系統語言：zh 開頭視為繁體中文介面，其餘用英文。
 pub fn system_lang() -> Lang {
+    if sys_locale().to_ascii_lowercase().starts_with("zh") { Lang::Zh } else { Lang::En }
+}
+
+#[cfg(windows)]
+fn sys_locale() -> String {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
     let mut buf = [0u16; 85];
     let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
-    if n > 1 {
-        let name = String::from_utf16_lossy(&buf[..(n as usize - 1)]);
-        if name.to_ascii_lowercase().starts_with("zh") {
-            return Lang::Zh;
-        }
-    }
-    Lang::En
+    if n > 1 { String::from_utf16_lossy(&buf[..(n as usize - 1)]) } else { String::new() }
+}
+
+/// 使用者偏好語言清單的第一項（例如 `zh-Hant-TW`、`en-US`）。
+#[cfg(target_os = "macos")]
+fn sys_locale() -> String {
+    use objc2_foundation::NSLocale;
+    NSLocale::preferredLanguages().iter().next().map(|s| s.to_string()).unwrap_or_default()
 }
 
 /// 翻譯表。
@@ -108,6 +113,13 @@ impl Tr {
     }
     pub fn monitor_tip(self, name: &str, dpi: u32) -> String {
         let scale = dpi * 100 / 96;
+        // macOS 沒有 DPI 的概念，只顯示縮放倍率（Retina 為 200%）
+        #[cfg(target_os = "macos")]
+        return match self.0 {
+            Lang::Zh => format!("{name}\n縮放 {scale}%"),
+            Lang::En => format!("{name}\nScale {scale}%"),
+        };
+        #[cfg(windows)]
         match self.0 {
             Lang::Zh => format!("{name}\nDPI {dpi}（縮放 {scale}%）"),
             Lang::En => format!("{name}\nDPI {dpi} (scale {scale}%)"),
@@ -147,15 +159,19 @@ impl Tr {
     }
 
     // 視窗按鈕（自繪標題列）
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn win_minimize(self) -> &'static str {
         self.pick("最小化", "Minimize")
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn win_maximize(self) -> &'static str {
         self.pick("最大化", "Maximize")
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn win_restore(self) -> &'static str {
         self.pick("還原", "Restore")
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn win_close(self) -> &'static str {
         self.pick("關閉", "Close")
     }
@@ -204,6 +220,14 @@ impl Tr {
             Lang::Zh => format!("快捷鍵已設為 {label}"),
             Lang::En => format!("Hotkey set to {label}"),
         }
+    }
+    /// macOS：需要「輔助使用」權限。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn need_accessibility(self) -> &'static str {
+        self.pick(
+            "需要「輔助使用」權限：請到「系統設定 › 隱私權與安全性 › 輔助使用」勾選 mvApp，然後重新整理。",
+            "Accessibility permission is required: enable mvApp in System Settings > Privacy & Security > Accessibility, then refresh.",
+        )
     }
     pub fn hotkey_startup_failed(self, label: &str) -> String {
         match self.0 {

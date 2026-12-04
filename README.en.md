@@ -2,17 +2,28 @@
 
 # mvApp
 
-A small Windows tool for moving a window from one monitor to another by dragging.
+A small tool for moving a window from one monitor to another by dragging, for Windows and macOS.
 
 Open the main window and you get one pane per monitor, listing the windows currently on that monitor as application icons. Drag an icon onto another monitor's pane and release it, and the window moves there.
 
 ## Download and use
+
+### Windows
 1. Download `mvapp.exe` from the [Releases](../../releases) page (a single file, no installer, Windows x64).
 2. Double-click to run. It starts in the system tray only (the bottom-right of the taskbar); **double-click the tray icon** to open the main window.
 3. From then on, press **Ctrl+Shift+M** anywhere (customizable, see below) to bring up the main window.
 4. To start it with Windows: right-click the tray icon and check "Run at startup".
 
 > The executable is not code-signed, so Windows SmartScreen may show a warning the first time; choose "More info" -> "Run anyway".
+
+### macOS
+1. Download `mvApp-<version>-macos-*.dmg` from the [Releases](../../releases) page, open it and drag `mvApp` into Applications. (Or build it yourself with `uv run scripts/build_macos.py`; see the [developer docs](docs/DEVELOPMENT.en.md).)
+2. On first launch macOS asks for the **Accessibility** permission (needed to list and move other programs' windows): enable mvApp under "System Settings › Privacy & Security › Accessibility", then press "Refresh" in the main window.
+3. After launch only the mvApp icon in the menu bar is shown (no Dock icon); **click it** to show the main window, and the Dock icon appears while the window is shown and disappears again when you close it. Pressing **Ctrl+Shift+M** anywhere (customizable) also brings it up.
+4. To start it at login: right-click (or Control-click) the menu bar icon and check "Run at startup".
+
+> The app has no Apple developer signature (ad-hoc only), so the first time, right-click it in Finder and choose "Open", or pick "Open Anyway" under "System Settings › Privacy & Security".
+> On macOS the window uses the native title bar (traffic-light buttons); the red close button only tucks it into the menu bar. Quit from the menu bar icon's "Quit" or with `⌘Q`. Everything else works as on Windows.
 
 ## How to use it
 - **Move a window**: drag its icon onto another monitor's pane and release. The window keeps its relative position and size; a maximized window stays maximized after moving, and a minimized one stays minimized.
@@ -58,10 +69,12 @@ Most likely another program already uses that combination. If this happens at st
 A program running as administrator can only be moved if mvApp is also running as administrator.
 
 **How do I reset my settings?**
-Your theme, language and hotkey are remembered automatically. Quit the program and delete `%APPDATA%\mvapp\settings.txt` to restore the defaults.
+Your theme, language and hotkey are remembered automatically. Quit the program and delete `%APPDATA%\mvapp\settings.txt` (on macOS `~/Library/Application Support/mvapp/settings.txt`) to restore the defaults.
 
 ## Limitations
-- Windows only (developed and tested on Windows 11).
+- Windows (developed and tested on Windows 11) and macOS 11 or later.
+- Moving windows between virtual desktops (macOS "Spaces") is not supported; on macOS only windows in the current Space are listed, and full-screen windows cannot be moved.
+- On macOS the hotkey is registered by physical key position (`M` means the QWERTY `M` position), and the usable modifiers are `Ctrl`, `Option` and `Shift`.
 - Moving windows between multiple virtual desktops is not supported.
 
 ## License

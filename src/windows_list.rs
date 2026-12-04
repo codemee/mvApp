@@ -188,3 +188,15 @@ pub fn list() -> Vec<WinInfo> {
     }
     ctx.out
 }
+
+/// 把視窗喚到前景（最小化的先還原）。
+pub fn focus(h: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindow};
+    unsafe {
+        let hw = hwnd_of(h);
+        if IsIconic(hw).as_bool() {
+            let _ = ShowWindow(hw, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hw);
+    }
+}

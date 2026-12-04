@@ -6,7 +6,6 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Stroke, ThemePreference, Vec2};
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
 
 use crate::hotkey::{self, Hotkey};
 use crate::i18n::{self, Lang, LangPref, Tr};
@@ -16,8 +15,15 @@ use crate::mover::{self, MoveError};
 use crate::settings::Settings;
 use crate::toolbar::{self, IconFn};
 use crate::tray::{self, Tray};
+#[cfg(windows)]
 use crate::window_chrome;
-use crate::windows_list::{self, WinInfo, hwnd_of};
+use crate::windows_list::{self, WinInfo};
+
+/// 工具列高度：Windows 的工具列兼任標題列（見 window_chrome）；macOS 使用原生標題列，工具列高度相同。
+#[cfg(windows)]
+const BAR_HEIGHT: f32 = window_chrome::BAR_HEIGHT;
+#[cfg(target_os = "macos")]
+const BAR_HEIGHT: f32 = 42.0;
 
 const REFRESH: Duration = Duration::from_millis(600);
 const ICON_SIZE: f32 = 40.0;
@@ -148,6 +154,9 @@ enum Status {
     /// 啟動時註冊快捷鍵失敗（多半被其他程式佔用）。
     HotkeyStartupFailed(Hotkey),
     HotkeyChanged(Hotkey),
+    /// macOS：尚未授權「輔助使用」，列不出也搬不動其他程式的視窗。
+    #[cfg(target_os = "macos")]
+    NeedAccessibility,
 }
 
 /// 快捷鍵設定面板上的錯誤提示。
@@ -177,6 +186,7 @@ pub struct App {
     /// 正在錄製新的快捷鍵（此時全域快捷鍵會暫時取消註冊，否則按下舊組合會被攔截）。
     capturing: bool,
     /// 工具列最左邊的應用程式圖示（含各尺寸的 texture 快取）。
+    #[cfg(windows)]
     app_icon: window_chrome::AppIcon,
     /// 錄製中上一次偵測到的實際按鍵狀態（判斷「剛按下」用）。
     key_state: hotkey::KeyState,
@@ -187,6 +197,9 @@ impl App {
     pub fn new(ctx: &egui::Context, icon_png: &[u8]) -> Self {
         apply_styles(ctx);
         let settings = Settings::load();
+        // macOS：尚未授權「輔助使用」時請系統跳出授權提示
+        #[cfg(target_os = "macos")]
+        windows_list::request_accessibility();
         ctx.set_theme(settings.theme);
         let system_lang = i18n::system_lang();
         let tr = Tr(settings.lang.resolve(system_lang));
@@ -217,6 +230,7 @@ impl App {
             startup_frames: 0,
             hotkey_panel: false,
             capturing: false,
+            #[cfg(windows)]
             app_icon: window_chrome::AppIcon::default(),
             key_state: [false; 256],
             hotkey_msg: None,
@@ -274,7 +288,13 @@ impl App {
         // 這是補強：egui-winit 會把 Ctrl+X/C/V 轉成剪貼簿事件、且剪貼簿沒內容時連事件都沒有，
         // 光靠 egui 的按鍵事件會漏掉這幾組。
         let polled = hotkey::poll_pressed(&mut self.key_state);
-        let Some(hk) = hit.and_then(|(k, m)| Hotkey::from_egui(k, m)).or(polled) else { return };
+        let from_egui = hit.and_then(|(k, m)| Hotkey::from_egui(k, m));
+        // macOS 的 Cmd+C/V/X 不會產生按鍵事件，且全域快捷鍵依實體按鍵位置註冊，所以以直接查詢的結果為主
+        #[cfg(target_os = "macos")]
+        let found = polled.or(from_egui);
+        #[cfg(windows)]
+        let found = from_egui.or(polled);
+        let Some(hk) = found else { return };
         if !hk.is_valid() {
             self.hotkey_msg = Some(HotkeyMsg::NeedModifier);
         } else if hk.is_common() {
@@ -291,6 +311,16 @@ impl App {
     fn refresh(&mut self) {
         self.monitors = monitors::list();
         self.windows = windows_list::list();
+        // macOS 要先授權「輔助使用」才能操作其他程式的視窗；授權後自動回到一般提示
+        #[cfg(target_os = "macos")]
+        {
+            let trusted = windows_list::accessibility_trusted();
+            if !trusted {
+                self.status = Status::NeedAccessibility;
+            } else if matches!(self.status, Status::NeedAccessibility) {
+                self.status = Status::Hint;
+            }
+        }
         self.system_lang = i18n::system_lang();
         let alive: std::collections::HashSet<isize> = self.windows.iter().map(|w| w.hwnd).collect();
         self.icons.retain(|h| alive.contains(&h));
@@ -532,18 +562,19 @@ impl eframe::App for App {
             .frame(
                 egui::Frame::new()
                     .fill(pal.bg)
-                    .inner_margin(egui::Margin { left: 4, right: 0, top: 0, bottom: 0 }),
+                    .inner_margin(egui::Margin { left: 4, right: if cfg!(windows) { 0 } else { 4 }, top: 0, bottom: 0 }),
             )
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 // 整條工具列登記成拖曳視窗的區域；要在其他元件之前登記，按鈕疊在上面才不會變成拖曳
-                let bar = egui::Rect::from_min_size(
-                    ui.max_rect().min,
-                    Vec2::new(ui.available_width(), window_chrome::BAR_HEIGHT),
-                );
-                window_chrome::drag_area(ui, bar);
-                let row = Vec2::new(ui.available_width(), window_chrome::BAR_HEIGHT);
+                #[cfg(windows)]
+                {
+                    let bar = egui::Rect::from_min_size(ui.max_rect().min, Vec2::new(ui.available_width(), BAR_HEIGHT));
+                    window_chrome::drag_area(ui, bar);
+                }
+                let row = Vec2::new(ui.available_width(), BAR_HEIGHT);
                 ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    #[cfg(windows)]
                     self.app_icon.show(ui);
                     let rn = toolbar::RADIUS_NORMAL;
                     if toolbar::icon_button(ui, tr.refresh(), toolbar::icon_refresh, rn, pal.muted, pal.bg, pal.hover) {
@@ -551,8 +582,11 @@ impl eframe::App for App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // 右到左：先放視窗按鈕（最右），再放配色、語言、快捷鍵設定
-                        let colors = window_chrome::Colors { hover: pal.hover, glyph: pal.text };
-                        window_chrome::buttons(ui, colors, tr);
+                        #[cfg(windows)]
+                        {
+                            let colors = window_chrome::Colors { hover: pal.hover, glyph: pal.text };
+                            window_chrome::buttons(ui, colors, tr);
+                        }
                         ui.add_space(4.0);
 
                         let (icon, tip, next): (IconFn, &str, ThemePreference) = match self.settings.theme {
@@ -678,6 +712,8 @@ impl eframe::App for App {
             Status::Failed(e) => tr.move_failed(e),
             Status::HotkeyStartupFailed(hk) => tr.hotkey_startup_failed(&hk.label()),
             Status::HotkeyChanged(hk) => tr.hotkey_changed(&hk.label()),
+            #[cfg(target_os = "macos")]
+            Status::NeedAccessibility => tr.need_accessibility().to_owned(),
         };
         egui::Panel::bottom("status")
             .frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::symmetric(12, 5)))
@@ -723,13 +759,7 @@ impl eframe::App for App {
 
         let mut changed = false;
         if let Some(h) = focus {
-            unsafe {
-                let hw = hwnd_of(h);
-                if IsIconic(hw).as_bool() {
-                    let _ = ShowWindow(hw, SW_RESTORE);
-                }
-                let _ = SetForegroundWindow(hw);
-            }
+            windows_list::focus(h);
         }
         for (hwnd, idx) in moves {
             let name = self.windows.iter().find(|w| w.hwnd == hwnd).map(|w| w.title.clone());

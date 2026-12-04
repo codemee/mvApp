@@ -1,35 +1,13 @@
 //! 螢幕列舉。
 
 use windows::Win32::Foundation::{LPARAM, RECT};
+
+pub use crate::rect::Rc;
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::BOOL;
-
-/// 簡單矩形（left/top/right/bottom，螢幕像素座標）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rc {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl Rc {
-    pub fn width(&self) -> i32 {
-        self.right - self.left
-    }
-    pub fn height(&self) -> i32 {
-        self.bottom - self.top
-    }
-}
-
-impl From<RECT> for Rc {
-    fn from(r: RECT) -> Self {
-        Rc { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct Monitor {

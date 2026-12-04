@@ -6,8 +6,8 @@
 
 ## 環境與建置
 
-- 平台：僅限 Windows（目標 `x86_64-pc-windows-msvc`）。
-- 工具：Rust stable（edition 2024），以及 Visual Studio Build Tools（含 Windows SDK，建置時需要資源編譯器 `rc.exe`）。
+- 平台：Windows（目標 `x86_64-pc-windows-msvc`）與 macOS 11 以上（Apple Silicon 或 Intel，以本機架構建置）。
+- 工具：Rust stable（edition 2024）。Windows 另需 Visual Studio Build Tools（含 Windows SDK，建置時需要資源編譯器 `rc.exe`）；macOS 打包需要 [uv](https://docs.astral.sh/uv/)（腳本用 Pillow 產生 `.icns`）與 Xcode Command Line Tools（`codesign`、`hdiutil`）。
 - 主要相依套件：`eframe`／`egui` 0.37（介面）、`windows` 0.62（Win32 API）、`tray-icon` 0.26（系統匣）、`raw-window-handle` 0.6、`embed-resource`（建置時嵌入資源）。
 
 | 指令 | 用途 |
@@ -36,13 +36,27 @@
 - 名稱字串在 `src/i18n.rs`（`APP_NAME`）與 `build.rs`（`APP_NAME`）各有一份，改名時兩邊要一起改。
 - 下列是內部識別碼，不是顯示名稱，改名時**不要動**，否則會讓既有的設定與單一執行個體機制失效：開機自動執行的登錄值名稱 `mvApp`、Mutex／Event 名稱、設定資料夾 `%APPDATA%\mvapp`、exe 檔名 `mvapp.exe`。
 
+### macOS 版
+
+- Windows 專屬的程式用 `#[cfg(windows)]` 隔開，macOS 的對應實作放在 `src/mac/`，**模組名稱與介面和 Windows 版相同**（`monitors`、`windows_list`、`icons`、`autostart`、`single_instance`，以及 `hotkey`、`mover`、`tray` 內的平台函式），`main.rs` 依平台選用，`app.rs` 幾乎不需要分平台。
+- 視窗列舉與搬移用輔助使用（Accessibility）API（`src/mac/ax.rs`）：視窗代號是 `(pid << 32) | CGWindowID`，CGWindowID 由私有函式 `_AXUIElementGetWindow` 取得（yabai、Rectangle 等也用它）。沒有授權時 `list()` 回傳空清單，狀態列提示使用者授權。
+- 座標使用 CoreGraphics 的全域座標（左上為原點、point），與 AX 回報的視窗位置同一套；可用範圍與名稱、縮放取自 `NSScreen`（只能在主執行緒呼叫）。
+- 使用系統原生標題列，所以沒有 `window_chrome`／`win_frame`。主視窗的顯示／隱藏／喚到前景（`src/mac/window.rs`）一律丟回主佇列（`dispatch2`）；視窗內容 view 的指標由 `raw-window-handle` 取得。
+- 全域快捷鍵用 `global-hotkey` crate（Carbon `RegisterEventHotKey`，依實體按鍵位置）；錄製快捷鍵時以 `CGEventSourceKeyState` 查詢實際按鍵（`Cmd+C` 等不會產生 egui 按鍵事件）。
+- 開機自動執行寫入 `~/Library/LaunchAgents/io.github.codemee.mvapp.plist`；單一執行個體用 `~/Library/Application Support/mvapp/instance.sock`（Unix domain socket）。
+- 選單列圖示是單色 template 圖示（`assets/tray-macos.png`），系統依淺色／深色選單列自動著色。
+- **應用程式圖示**：Dock 與 Finder 的圖示完全由 app bundle 內的 `mvapp.icns` 決定，程式執行時**不呼叫** `with_icon`／`setApplicationIconImage`，所以不會因為有沒有在執行而改變。`assets/icon-macos.png` 是把圖案放在 Apple 範本圓角方塊（1024 畫布中佔 824px）上的版本，風格與 App Store、地圖、Finder 一致（macOS 會替沒有自己方塊的透明圖示加灰色底板，滿版圖示又會顯得過大）。圖案改了之後用 `uv run scripts/export_macos_icon.py` 重新產生（同時產生 `tray-macos.png`）。
+- 啟動時隱藏主視窗，`Info.plist` 設 `LSUIElement`（沒有 Dock 圖示）；`src/mac/window.rs` 在顯示視窗時切成 `Regular`（Dock 出現）、隱藏時切回 `Accessory`。
+- 雲端打包：`.github/workflows/macos.yml` 在發布 GitHub Release（或手動執行）時於 `macos-15` 跑測試、`scripts/build_macos.py`、啟動檢查，並把 DMG 與 `SHA256SUMS.txt` 附加到該 release（tag 必須等於 `v` ＋ `Cargo.toml` 版本）。
+- 建置與打包：`uv run scripts/build_macos.py`，產生 `dist/macos/mvApp.app` 與 `mvApp-版本-macos-架構.dmg`（ad-hoc 簽章，沒有公證）。
+
 ## 專案結構
 
 | 檔案 | 職責 |
 |---|---|
 | `src/main.rs` | 進入點：單一執行個體檢查、圖形後端設定、載入中文字型、建立視窗、記下主視窗 HWND |
 | `src/app.rs` | 介面：工具列、螢幕窗格、拖放、狀態列、配色與樣式、啟動與關閉的視窗行為 |
-| `src/monitors.rs` | 螢幕列舉（位置、工作區、DPI） |
+| `src/monitors.rs` | 螢幕列舉（位置、工作區、DPI）；macOS 見 `src/mac/` |
 | `src/windows_list.rs` | 視窗列舉與過濾 |
 | `src/icons.rs` | 取得視窗圖示並轉成 egui texture（含快取） |
 | `src/mover.rs` | 搬移視窗的座標換算與 Win32 呼叫 |
@@ -55,7 +69,10 @@
 | `src/autostart.rs` | 開機自動執行（寫入登錄檔） |
 | `src/settings.rs` | 設定檔的讀寫 |
 | `src/i18n.rs` | 介面文字翻譯與系統語言偵測 |
-| `assets/` | 程式圖示（`icon.png`、`icon.ico`） |
+| `src/rect.rs`、`src/platform_dirs.rs` | 與平台無關的矩形、設定資料夾位置 |
+| `src/mac/` | macOS 實作（見上方〈macOS 版〉） |
+| `scripts/` | macOS 圖示產生與 .app／.dmg 打包 |
+| `assets/` | 程式圖示（`icon.png`、`icon.ico`；macOS 為 `icon-macos.png`、`tray-macos.png`） |
 
 ## 運作原理
 
@@ -197,7 +214,7 @@ cargo test
 
 ## 發布流程
 
-目前的發布在**本機**進行，沒有設定 CI：
+Windows 版在**本機**發布；macOS 版由 `.github/workflows/macos.yml` 在 release 發布時於雲端打包並自動附加 DMG：
 
 1. 更新 `Cargo.toml` 的版本號。
 2. `cargo build --release`，並確認 exe 可正常啟動、沒有引用 VC++ 動態函式庫。
@@ -205,6 +222,7 @@ cargo test
 4. 計算 exe 的 SHA-256，寫入 release 說明（中英雙語）。
 5. 用 `gh release create vX.Y.Z target\release\mvapp.exe --notes-file ...` 建立 release 並上傳 exe。
 6. 從公開網址重新下載，比對 SHA-256 是否一致。
+7. 建立 release 會自動觸發 macOS 打包；到 Actions 確認 `Build macOS app` 成功、DMG 已出現在 release 的附件。
 
 ## 程式圖示
 

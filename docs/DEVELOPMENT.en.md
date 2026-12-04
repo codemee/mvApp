@@ -6,8 +6,8 @@ For general usage see the [README](../README.en.md). This document is for develo
 
 ## Environment and build
 
-- Platform: Windows only (target `x86_64-pc-windows-msvc`).
-- Tools: Rust stable (edition 2024) and the Visual Studio Build Tools (including the Windows SDK; the resource compiler `rc.exe` is needed at build time).
+- Platforms: Windows (target `x86_64-pc-windows-msvc`) and macOS 11 or later (Apple Silicon or Intel, built for the host architecture).
+- Tools: Rust stable (edition 2024). Windows also needs the Visual Studio Build Tools (including the Windows SDK; the resource compiler `rc.exe` is needed at build time). Packaging on macOS needs [uv](https://docs.astral.sh/uv/) (the scripts use Pillow to make the `.icns`) and the Xcode Command Line Tools (`codesign`, `hdiutil`).
 - Main dependencies: `eframe` / `egui` 0.37 (UI), `windows` 0.62 (Win32 API), `tray-icon` 0.26 (system tray), `raw-window-handle` 0.6, and `embed-resource` (embeds resources at build time).
 
 | Command | Purpose |
@@ -35,6 +35,20 @@ For general usage see the [README](../README.en.md). This document is for develo
   - The exe's version information (`FileDescription`, `ProductName`, `FileVersion`, `ProductVersion`), written by `build.rs`. **This is what the taskbar hover tooltip, Task Manager and the file properties "Details" tab show**; without version information Windows falls back to the file name `mvapp`.
 - The name string exists once in `src/i18n.rs` (`APP_NAME`) and once in `build.rs` (`APP_NAME`); change both when renaming.
 - The following are internal identifiers, not display names, and must **not** be changed when renaming, or existing settings and the single-instance mechanism would break: the run-at-startup registry value name `mvApp`, the mutex / event names, the settings folder `%APPDATA%\mvapp`, and the exe file name `mvapp.exe`.
+
+### The macOS port
+
+- Windows-only code is fenced with `#[cfg(windows)]`; the macOS counterparts live in `src/mac/` with **the same module names and interfaces** as the Windows ones (`monitors`, `windows_list`, `icons`, `autostart`, `single_instance`, plus the platform functions inside `hotkey`, `mover` and `tray`). `main.rs` picks them per platform, so `app.rs` needs almost no platform branches.
+- Window listing and moving use the Accessibility API (`src/mac/ax.rs`): a window handle is `(pid << 32) | CGWindowID`, with the CGWindowID obtained from the private function `_AXUIElementGetWindow` (also used by yabai, Rectangle, etc.). Without permission `list()` returns an empty list and the status bar asks the user to grant it.
+- Coordinates are CoreGraphics global coordinates (top-left origin, points), the same space the AX API reports window positions in; the work area, name and scale come from `NSScreen` (main thread only).
+- The native title bar is used, so there is no `window_chrome` / `win_frame`. Showing / hiding / raising the main window (`src/mac/window.rs`) is always dispatched to the main queue (`dispatch2`); the window's content view pointer comes from `raw-window-handle`.
+- The global hotkey uses the `global-hotkey` crate (Carbon `RegisterEventHotKey`, by physical key position); while recording, actual keys are queried with `CGEventSourceKeyState` (`Cmd+C` and the like produce no egui key events).
+- Run at startup writes `~/Library/LaunchAgents/io.github.codemee.mvapp.plist`; the single-instance check uses `~/Library/Application Support/mvapp/instance.sock` (a Unix domain socket).
+- The menu bar icon is a monochrome template image (`assets/tray-macos.png`) that the system tints for light / dark menu bars.
+- **Application icon**: the Dock and Finder icon comes entirely from `mvapp.icns` inside the app bundle. The program never calls `with_icon` / `setApplicationIconImage` at run time, so the icon does not change depending on whether the app is running. `assets/icon-macos.png` puts the artwork on the Apple-template squircle (824px of the 1024px canvas) so it matches the App Store, Maps and Finder icons (macOS adds a gray backing plate to transparent icons without their own squircle, and full-bleed icons look too large). After changing the artwork, regenerate it (and `tray-macos.png`) with `uv run scripts/export_macos_icon.py`.
+- The main window starts hidden and `Info.plist` sets `LSUIElement` (no Dock icon); `src/mac/window.rs` switches to `Regular` (Dock icon appears) when the window is shown and back to `Accessory` when it is hidden.
+- Cloud packaging: `.github/workflows/macos.yml` runs on publishing a GitHub Release (or manually) on `macos-15`: tests, `scripts/build_macos.py`, a launch check, then attaches the DMG and `SHA256SUMS.txt` to the release (the tag must equal `v` + the `Cargo.toml` version).
+- Build and package: `uv run scripts/build_macos.py` produces `dist/macos/mvApp.app` and `mvApp-<version>-macos-<arch>.dmg` (ad-hoc signed, not notarized).
 
 ## Project structure
 
@@ -197,7 +211,7 @@ cargo test
 
 ## Release process
 
-Releases are currently made **locally**; no CI is set up:
+The Windows build is released **locally**; the macOS build is packaged in the cloud by `.github/workflows/macos.yml` when a release is published, which attaches the DMG automatically:
 
 1. Bump the version in `Cargo.toml`.
 2. `cargo build --release`, and check that the exe starts correctly and references no dynamic VC++ libraries.
@@ -205,6 +219,7 @@ Releases are currently made **locally**; no CI is set up:
 4. Compute the exe's SHA-256 and put it in the release notes (bilingual).
 5. Create the release and upload the exe with `gh release create vX.Y.Z target\release\mvapp.exe --notes-file ...`.
 6. Download it again from the public URL and compare the SHA-256.
+7. Creating the release triggers the macOS packaging; check in Actions that `Build macOS app` succeeded and the DMG appears among the release assets.
 
 ## Program icon
 
